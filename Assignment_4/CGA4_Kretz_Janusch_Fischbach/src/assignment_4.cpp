@@ -1,9 +1,10 @@
 #include <cstdlib>
-#include <iostream>
 
 #include "ground.h"
+#include "math/vector3d.h"
 #include "mygl/camera.h"
 #include "mygl/mesh.h"
+#include "mygl/model.h"
 #include "mygl/shader.h"
 #include "ornithopter.h"
 
@@ -18,7 +19,12 @@
 enum eRenderMode {
     COLOR = 0, // render diffuse colors
     NORMAL,    // render normals
+    BLINN_PHONG,
     MODE_COUNT
+};
+
+struct DirLight {
+    Vector3D direction, ambient, diffuse, specular;
 };
 
 // Struct holding all necessary state variables for scene.
@@ -37,7 +43,16 @@ struct {
     // Shader
     ShaderProgram shaderColor;
     ShaderProgram shaderNormal;
+    ShaderProgram shaderBlinnPhong;
 
+    // Worm
+    float wormTime;
+    float wormRadius;
+    Vector3D wormCenter;
+
+    // Lighting
+    DirLight sunLight, moonLight;
+    bool isNight;
 } sScene;
 
 // Struct holding all state variables for input.
@@ -74,6 +89,11 @@ void callbackKey(GLFWwindow *window, int key, int scancode, int action, int mods
     if (key == GLFW_KEY_R && action == GLFW_PRESS) {
         sScene.renderMode = static_cast<eRenderMode>((static_cast<int>(sScene.renderMode) + 1) %
                                                      eRenderMode::MODE_COUNT);
+    }
+
+    // Toggle night mode
+    if (key == GLFW_KEY_N && action == GLFW_PRESS) {
+        sScene.isNight = !sScene.isNight;
     }
 
     // Input for ornithopter control.
@@ -163,6 +183,27 @@ void sceneInit(float width, float height) {
     // Load shader from file.
     sScene.shaderColor = shaderLoad("shader/default.vert", "shader/color.frag");
     sScene.shaderNormal = shaderLoad("shader/default.vert", "shader/normal.frag");
+    sScene.shaderBlinnPhong = shaderLoad("shader/default.vert", "shader/blinn_phong.frag");
+
+    // Init sandworm.
+    sScene.wormTime = 0.0f;
+    sScene.wormRadius = 4.0f;
+    sScene.wormCenter = {0.0f, -1.5f, 0.0f};
+
+    // Init lighting.
+    sScene.sunLight = {
+        {-0.6f, -0.5f, -0.6f}, // direction: low sun (~35° elevation)
+        {0.20f, 0.17f, 0.08f}, // ambient (× diffuse colour): dark, warm shadows
+        {1.6f, 1.55f, 1.4f},   // diffuse: bright, slightly warm
+        {1.0f, 1.0f, 1.0f},    // specular
+    };
+    sScene.moonLight = {
+        {0.6f, -0.4f, 0.5f},   // direction
+        {0.18f, 0.18f, 0.30f}, // ambient: carries most of the night look, bluish
+        {0.45f, 0.50f, 0.75f}, // diffuse: barely visible
+        {0.50f, 0.50f, 0.65f}, // specular
+    };
+    sScene.isNight = false;
 }
 
 // Function to move and update objects in scene.
@@ -172,21 +213,57 @@ void sceneUpdate(float dt) {
     if (sScene.cameraFollowOrnithopter) {
         sScene.camera.lookAt = sScene.ornithopter.position + Vector3D{0.0f, 1.0f, 0.0f};
     }
+
+    // Sandworm movement
+    const float pathRadius = 15.0f;
+    const float angularSpeed = 0.3f;
+    const float depth = -1.5f;
+
+    sScene.wormTime += dt;
+    float angle = angularSpeed * sScene.wormTime;
+    sScene.wormCenter = {pathRadius * std::cos(angle), depth, pathRadius * std::sin(angle)};
+}
+
+// Uploads the material properties needed by the given render mode.
+void setMaterialUniforms(ShaderProgram &shader, const Material &m, eRenderMode mode) {
+    if (mode == eRenderMode::COLOR) {
+        shaderUniform(shader, "uMaterial.diffuse", m.diffuse);
+    } else if (mode == eRenderMode::BLINN_PHONG) {
+        shaderUniform(shader, "uMaterial.emission", m.emission);
+        shaderUniform(shader, "uMaterial.ambient", m.ambient);
+        shaderUniform(shader, "uMaterial.diffuse", m.diffuse);
+        shaderUniform(shader, "uMaterial.specular", m.specular);
+        shaderUniform(shader, "uMaterial.shininess", m.shininess);
+    }
+    // NORMAL mode needs no material.
 }
 
 // Function to render all objects in the scene using their diffuse colors or their normals.
-void renderColor(ShaderProgram &shader, bool renderNormal) {
+void renderScene(ShaderProgram &shader, eRenderMode mode) {
     // Setup camera and model matrices.
     Matrix4D proj = cameraProjection(sScene.camera);
     Matrix4D view = cameraView(sScene.camera);
     glUseProgram(shader.id);
     shaderUniform(shader, "uProj", proj);
     shaderUniform(shader, "uView", view);
-    shaderUniform(shader, "uModel", sScene.ornithopter.transformation);
-    if (renderNormal) {
+    // Sandworm sphere
+    shaderUniform(shader, "uSphereCenter", sScene.wormCenter);
+    shaderUniform(shader, "uSphereRadius", sScene.wormRadius);
+
+    if (mode != eRenderMode::COLOR) {
         shaderUniform(shader, "uViewPos", sScene.camera.position);
-        shaderUniform(shader, "uIsGround", false);
     }
+
+    if (mode == eRenderMode::BLINN_PHONG) {
+        const DirLight &light = sScene.isNight ? sScene.moonLight : sScene.sunLight;
+        shaderUniform(shader, "uDirLight.direction", light.direction);
+        shaderUniform(shader, "uDirLight.ambient", light.ambient);
+        shaderUniform(shader, "uDirLight.diffuse", light.diffuse);
+        shaderUniform(shader, "uDirLight.specular", light.specular);
+    }
+
+    // ornithopter must not be displaced by the worm.
+    shaderUniform(shader, "uIsGround", false);
 
     // Render ornithopter.
     for (unsigned int i = 0; i < sScene.ornithopter.partModel.size(); i++) {
@@ -197,10 +274,7 @@ void renderColor(ShaderProgram &shader, bool renderNormal) {
         shaderUniform(shader, "uModel", sScene.ornithopter.transformation * transform);
 
         for (auto &material : model.material) {
-            if (!renderNormal) {
-                // Set material properties.
-                shaderUniform(shader, "uMaterial.diffuse", material.diffuse);
-            }
+            setMaterialUniforms(shader, material, mode);
 
             glDrawElements(GL_TRIANGLES, material.indexCount, GL_UNSIGNED_INT,
                            (const void *)(material.indexOffset * sizeof(unsigned int)));
@@ -210,15 +284,11 @@ void renderColor(ShaderProgram &shader, bool renderNormal) {
     // Render ground.
     auto &model = sScene.ground.model;
     shaderUniform(shader, "uModel", Matrix4D::identity());
+    shaderUniform(shader, "uIsGround", true);
 
     glBindVertexArray(model.mesh.vao);
     for (auto &material : model.material) {
-        if (!renderNormal) {
-            // Set material properties.
-            shaderUniform(shader, "uMaterial.diffuse", material.diffuse);
-        } else {
-            shaderUniform(shader, "uIsGround", true);
-        }
+        setMaterialUniforms(shader, material, mode);
         glDrawElements(GL_TRIANGLES, material.indexCount, GL_UNSIGNED_INT,
                        (const void *)(material.indexOffset * sizeof(unsigned int)));
     }
@@ -230,18 +300,22 @@ void renderColor(ShaderProgram &shader, bool renderNormal) {
 
 // Function to draw all objects in the scene.
 void sceneDraw() {
-    // Clear the background, its a light blue.
-    glClearColor(135.0 / 255, 206.0 / 255, 235.0 / 255, 1.0);
+    // Clear the background: light blue during day, deep night blue at night.
+    if (sScene.isNight) {
+        glClearColor(0.05f, 0.06f, 0.12f, 1.0f);
+    } else {
+        glClearColor(135.0 / 255, 206.0 / 255, 235.0 / 255, 1.0);
+    }
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
     // Render scene
-    {
-        if (sScene.renderMode == eRenderMode::COLOR) {
-            renderColor(sScene.shaderColor, false);
-        } else if (sScene.renderMode == eRenderMode::NORMAL) {
-            renderColor(sScene.shaderNormal, true);
-        }
+    ShaderProgram *shader = &sScene.shaderColor;
+    if (sScene.renderMode == eRenderMode::NORMAL) {
+        shader = &sScene.shaderNormal;
+    } else if (sScene.renderMode == eRenderMode::BLINN_PHONG) {
+        shader = &sScene.shaderBlinnPhong;
     }
+    renderScene(*shader, sScene.renderMode);
 
     // Cleanup OpenGL state.
     glBindVertexArray(0);
@@ -294,6 +368,7 @@ int main(int argc, char **argv) {
     // Cleanup — delete OpenGL shader and buffers.
     shaderDelete(sScene.shaderColor);
     shaderDelete(sScene.shaderNormal);
+    shaderDelete(sScene.shaderBlinnPhong);
     ornithopterDelete(sScene.ornithopter);
     groundDelete(sScene.ground);
 

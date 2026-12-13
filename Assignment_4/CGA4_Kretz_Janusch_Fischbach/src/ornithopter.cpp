@@ -1,5 +1,3 @@
-#include "mygl/base.h"
-#include "mygl/geometry.h"
 #include "ornithopter.h"
 #include <stdexcept>
 

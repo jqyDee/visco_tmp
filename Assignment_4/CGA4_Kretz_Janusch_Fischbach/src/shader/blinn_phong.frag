@@ -23,16 +23,17 @@ uniform Material uMaterial;
 uniform DirLight uDirLight;
 uniform vec3 uViewPos;
 
+// see PS7-shader_glsl.pdf pages 30-44
 vec3 calcDirLight(DirLight light, vec3 n, vec3 v) {
     vec3 l = normalize(-light.direction);
     vec3 h = normalize(l + v);
 
-    float diff = max(dot(n, l), 0.0);
-    float spec = diff > 0.0 ? pow(max(dot(n, h), 0.0), uMaterial.shininess) : 0.0;
+    float diffuse_cam_to_light = max(dot(n, l), 0.0);
+    float specular_from_cam_and_shininess = diff > 0.0 ? pow(max(dot(n, h), 0.0), uMaterial.shininess) : 0.0;
 
     vec3 ambient = light.ambient * uMaterial.diffuse;
-    vec3 diffuse = light.diffuse * uMaterial.diffuse * diff;
-    vec3 specular = light.specular * uMaterial.specular * spec;
+    vec3 diffuse = light.diffuse * uMaterial.diffuse * diffuse_cam_to_light;
+    vec3 specular = light.specular * uMaterial.specular * specular_from_cam_and_shininess;
     return ambient + diffuse + specular;
 }
 

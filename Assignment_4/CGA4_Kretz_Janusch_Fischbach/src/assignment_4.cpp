@@ -1,5 +1,4 @@
 #include <cstdlib>
-#include <iostream>
 
 #include "ground.h"
 #include "math/vector3d.h"

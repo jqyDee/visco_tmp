@@ -15,7 +15,7 @@ struct DirLight {
     vec3 specular;
 };
 
-struct PointLight {
+struct SpotLight {
     vec3 position, color;
     vec3 direction; // direction of the light cone
     float angle;
@@ -30,20 +30,20 @@ uniform Material uMaterial;
 uniform DirLight uDirLight;
 uniform vec3 uViewPos;
 
-#define NUM_POINT_LIGHTS 3
+#define NUM_SPOT_LIGHTS 3
 uniform bool uLightsOn;
-uniform PointLight uPointLights[NUM_POINT_LIGHTS];
+uniform SpotLight uSpotLights[NUM_SPOT_LIGHTS];
 
 float angleBetween(vec3 a, vec3 b) {
     float d = dot(normalize(a), normalize(b));
     return acos(clamp(d, -1.0, 1.0));
 }
 
-vec3 calcPointLight(PointLight light, vec3 n, vec3 v, vec3 fragPos) {
+vec3 calcSpotLight(SpotLight light, vec3 n, vec3 v, vec3 fragPos) {
     vec3 dirToLight = light.position - fragPos;
 
     float angleBetweenLightDirAndDirToLight = angleBetween(light.direction, -dirToLight);
-    if (abs(angleBetweenLightDirAndDirToLight) > light.angle) {
+    if (angleBetweenLightDirAndDirToLight > light.angle) {
         return vec3(0.0f);
     }
 
@@ -84,8 +84,8 @@ void main(void) {
 
     vec3 color = uMaterial.emission + calcDirLight(uDirLight, n, v);
     if (uLightsOn) {
-        for (int i = 0; i < NUM_POINT_LIGHTS; i++) {
-            color += calcPointLight(uPointLights[i], n, v, tFragPos);
+        for (int i = 0; i < NUM_SPOT_LIGHTS; i++) {
+            color += calcSpotLight(uSpotLights[i], n, v, tFragPos);
         }
     }
 

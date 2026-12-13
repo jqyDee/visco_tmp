@@ -1,11 +1,16 @@
+#include <cmath>
 #include <cstdlib>
-#include <iostream>
+#include <string>
 
 #include "ground.h"
+#include "math/vector3d.h"
 #include "mygl/camera.h"
 #include "mygl/mesh.h"
+#include "mygl/model.h"
 #include "mygl/shader.h"
 #include "ornithopter.h"
+
+#define NUM_SPHERES 30
 
 // Information for the location of the spot lights of the ornithopter (Task 4, 5, 6):
 // two front lights at:
@@ -18,7 +23,23 @@
 enum eRenderMode {
     COLOR = 0, // render diffuse colors
     NORMAL,    // render normals
+    BLINN_PHONG,
     MODE_COUNT
+};
+
+struct DirLight {
+    Vector3D direction, ambient, diffuse, specular;
+};
+
+#define NUM_SPOT_LIGHTS 3
+
+struct SpotLight {
+    Vector3D localPosition; // position in the ornithopters object space
+    Vector3D position, color;
+    float constant, linear, quadratic;
+    // cone shaped light
+    Vector3D localDirection, direction;
+    float angle;
 };
 
 // Struct holding all necessary state variables for scene.
@@ -37,7 +58,23 @@ struct {
     // Shader
     ShaderProgram shaderColor;
     ShaderProgram shaderNormal;
+    ShaderProgram shaderBlinnPhong;
 
+    // Worm
+    float wormTime[NUM_SPHERES];
+    float wormRadius[NUM_SPHERES];
+    Vector3D wormCenter[NUM_SPHERES];
+
+    // Lighting
+    DirLight sunLight, moonLight;
+    bool isNight;
+
+    // point lights
+    SpotLight pointLights[NUM_SPOT_LIGHTS];
+    bool lightsOn;
+    // red light flashing/strobing
+    float strobeTime;
+    bool strobeOn;
 } sScene;
 
 // Struct holding all state variables for input.
@@ -74,6 +111,16 @@ void callbackKey(GLFWwindow *window, int key, int scancode, int action, int mods
     if (key == GLFW_KEY_R && action == GLFW_PRESS) {
         sScene.renderMode = static_cast<eRenderMode>((static_cast<int>(sScene.renderMode) + 1) %
                                                      eRenderMode::MODE_COUNT);
+    }
+
+    // Toggle night mode
+    if (key == GLFW_KEY_N && action == GLFW_PRESS) {
+        sScene.isNight = !sScene.isNight;
+    }
+
+    // Toggle ornithopter lights
+    if (key == GLFW_KEY_L && action == GLFW_PRESS) {
+        sScene.lightsOn = !sScene.lightsOn;
     }
 
     // Input for ornithopter control.
@@ -163,6 +210,77 @@ void sceneInit(float width, float height) {
     // Load shader from file.
     sScene.shaderColor = shaderLoad("shader/default.vert", "shader/color.frag");
     sScene.shaderNormal = shaderLoad("shader/default.vert", "shader/normal.frag");
+    sScene.shaderBlinnPhong = shaderLoad("shader/default.vert", "shader/blinn_phong.frag");
+
+    // Init sandworm.
+    for(int i = 0; i < NUM_SPHERES; i++) {
+        sScene.wormTime[i] = 0.1f * i;
+        sScene.wormRadius[i] = 4.0f;
+        sScene.wormCenter[i] = {0.0f, -1.5f, 0.0f};
+    }
+
+    // Init lighting.
+    sScene.sunLight = {
+        {-0.6f, -0.5f, -0.6f}, // direction: low sun (~35° elevation)
+        {0.20f, 0.17f, 0.08f}, // ambient (× diffuse colour): dark, warm shadows
+        {1.6f, 1.55f, 1.4f},   // diffuse: bright, slightly warm
+        {1.0f, 1.0f, 1.0f},    // specular
+    };
+    sScene.moonLight = {
+        {0.6f, -0.4f, 0.5f},   // direction
+        {0.18f, 0.18f, 0.30f}, // ambient: carries most of the night look, bluish
+        {0.45f, 0.50f, 0.75f}, // diffuse: barely visible
+        {0.50f, 0.50f, 0.65f}, // specular
+    };
+    sScene.isNight = false;
+    sScene.lightsOn = true;
+
+    // strobe tail light
+    sScene.strobeTime = 0.0f;
+    sScene.strobeOn = false;
+
+    // Information for the location of the spot lights of the ornithopter (Task 4, 5, 6):
+    // two front lights at:
+    // position = {0.46, 0.56, 2.95}
+    // position = {-0.46, 0.56, 2.95}
+    // and one red light at the tail:
+    // position = {0.0, 2.29, -7.75}
+
+    // init point lights
+    sScene.pointLights[0] = {
+        .localPosition = {0.46, 0.56, 2.95},
+        .position = {0},
+        .color = {1.0f, 1.0f, 1.0f},
+        .constant = 1.0f,
+        .linear = 0.10f,
+        .quadratic = 0.001f,
+        .localDirection = {0.0f, -0.6f, 1.0f},
+        .direction = {0},
+        .angle = 0.3f,
+    };
+    sScene.pointLights[1] = {
+        .localPosition = {-0.46, 0.56, 2.95},
+        .position = {0},
+        .color = {1.0f, 1.0f, 1.0f},
+        .constant = 1.0f,
+        .linear = 0.10f,
+        .quadratic = 0.001f,
+        .localDirection = {0.0f, -0.6f, 1.0f},
+        .direction = {0},
+        .angle = 0.3f,
+    };
+    sScene.pointLights[2] = {
+        .localPosition = {0.0, 2.29, -7.75},
+        .position = {0},
+        .color = {1.0f, 0.0f, 0.0f},
+        .constant = 1.0f,
+        .linear = 0.09f,
+        .quadratic = 0.032f,
+        .localDirection = {0.0f, 1.0f, 0.0f},
+        .direction = {0},
+        .angle = M_PI, // we decided that the tail light should be not bound by
+                       // a cone
+    };
 }
 
 // Function to move and update objects in scene.
@@ -172,21 +290,100 @@ void sceneUpdate(float dt) {
     if (sScene.cameraFollowOrnithopter) {
         sScene.camera.lookAt = sScene.ornithopter.position + Vector3D{0.0f, 1.0f, 0.0f};
     }
+
+    // Sandworm movement:
+    const float baseRadius = 20.0f;  // R
+    const float bulge1 = 7.0f;       // a1, 3 bulges
+    const float bulge2 = 4.0f;       // a2, 2 bulges -> makes it irregular
+    const float angularSpeed = 0.3f; // omega
+    const float baseDepth = -1.5f;
+    const float diveAmplitude = 1.0f; // worm dips below / breaks through the sand
+
+    for(int i = 0; i < NUM_SPHERES; i++) {
+        sScene.wormTime[i] += dt;
+        float angle = angularSpeed * sScene.wormTime[i];
+        float r = baseRadius + bulge1 * std::sin(3.0f * angle) + bulge2 * std::cos(2.0f * angle + 1.0f);
+        float depth = baseDepth + diveAmplitude * std::sin(3.0f * angle);
+        sScene.wormCenter[i] = {r * std::cos(angle), depth, r * std::sin(angle)};
+    }
+
+    // point light positions
+    for (auto &light : sScene.pointLights) {
+        Vector4D p = sScene.ornithopter.transformation * Vector4D(light.localPosition, 1.0f);
+        Vector4D d = sScene.ornithopter.rotation * Vector4D(light.localDirection, 0.0f);
+        light.position = {p.x, p.y, p.z};
+        light.direction = {d.x, d.y, d.z};
+    }
+    // strobe the red light
+    sScene.strobeTime += dt;
+    sScene.strobeOn =
+        std::fmod(sScene.strobeTime, 1.0f) < 0.1f; // flash the red tail light for 0.1s every second
+    sScene.pointLights[2].color =
+        sScene.strobeOn ? Vector3D{1.0f, 0.0f, 0.0f} : Vector3D{0.0f, 0.0f, 0.0f};
+}
+
+// Uploads the material properties needed by the given render mode.
+void setMaterialUniforms(ShaderProgram &shader, const Material &m, eRenderMode mode) {
+    bool isStrobe = m.name == "strobe_material";
+    bool emitting = sScene.lightsOn && (!isStrobe || sScene.strobeOn);
+    if (mode == eRenderMode::COLOR) {
+        shaderUniform(shader, "uMaterial.diffuse", m.diffuse);
+    } else if (mode == eRenderMode::BLINN_PHONG) {
+        shaderUniform(shader, "uMaterial.emission",
+                      emitting ? m.emission : Vector3D{0.0f, 0.0f, 0.0f});
+        shaderUniform(shader, "uMaterial.ambient", m.ambient);
+        shaderUniform(shader, "uMaterial.diffuse", m.diffuse);
+        shaderUniform(shader, "uMaterial.specular", m.specular);
+        shaderUniform(shader, "uMaterial.shininess", m.shininess);
+    }
+    // NORMAL mode needs no material.
 }
 
 // Function to render all objects in the scene using their diffuse colors or their normals.
-void renderColor(ShaderProgram &shader, bool renderNormal) {
+void renderScene(ShaderProgram &shader, eRenderMode mode) {
     // Setup camera and model matrices.
     Matrix4D proj = cameraProjection(sScene.camera);
     Matrix4D view = cameraView(sScene.camera);
     glUseProgram(shader.id);
     shaderUniform(shader, "uProj", proj);
     shaderUniform(shader, "uView", view);
-    shaderUniform(shader, "uModel", sScene.ornithopter.transformation);
-    if (renderNormal) {
-        shaderUniform(shader, "uViewPos", sScene.camera.position);
-        shaderUniform(shader, "uIsGround", false);
+    // Sandworm sphere
+    for(int i = 0; i < NUM_SPHERES; i++) {
+        const auto sphereCenter = sScene.wormCenter[i];
+        std::string baseCenter = "uSphereCenter[" + std::to_string(i) + "]";
+        shaderUniform(shader, baseCenter, sphereCenter);
+
+        const auto sphereRadius = sScene.wormRadius[i];
+        std::string baseRadius = "uSphereRadius[" + std::to_string(i) + "]";
+        shaderUniform(shader, baseRadius, sphereRadius);
     }
+
+    if (mode != eRenderMode::COLOR) {
+        shaderUniform(shader, "uViewPos", sScene.camera.position);
+    }
+
+    if (mode == eRenderMode::BLINN_PHONG) {
+        const DirLight &light = sScene.isNight ? sScene.moonLight : sScene.sunLight;
+        shaderUniform(shader, "uDirLight.direction", light.direction);
+        shaderUniform(shader, "uDirLight.ambient", light.ambient);
+        shaderUniform(shader, "uDirLight.diffuse", light.diffuse);
+        shaderUniform(shader, "uDirLight.specular", light.specular);
+        shaderUniform(shader, "uLightsOn", sScene.lightsOn);
+        for (int i = 0; i < NUM_SPOT_LIGHTS; i++) {
+            const auto &pointLight = sScene.pointLights[i];
+            std::string base = "uSpotLights[" + std::to_string(i) + "]";
+            shaderUniform(shader, base + ".position", pointLight.position);
+            shaderUniform(shader, base + ".color", pointLight.color);
+            shaderUniform(shader, base + ".constant", pointLight.constant);
+            shaderUniform(shader, base + ".linear", pointLight.linear);
+            shaderUniform(shader, base + ".quadratic", pointLight.quadratic);
+            shaderUniform(shader, base + ".direction", pointLight.direction);
+            shaderUniform(shader, base + ".angle", pointLight.angle);
+        }
+    }
+
+    // ornithopter must not be displaced by the worm.
+    shaderUniform(shader, "uIsGround", false);
 
     // Render ornithopter.
     for (unsigned int i = 0; i < sScene.ornithopter.partModel.size(); i++) {
@@ -197,10 +394,7 @@ void renderColor(ShaderProgram &shader, bool renderNormal) {
         shaderUniform(shader, "uModel", sScene.ornithopter.transformation * transform);
 
         for (auto &material : model.material) {
-            if (!renderNormal) {
-                // Set material properties.
-                shaderUniform(shader, "uMaterial.diffuse", material.diffuse);
-            }
+            setMaterialUniforms(shader, material, mode);
 
             glDrawElements(GL_TRIANGLES, material.indexCount, GL_UNSIGNED_INT,
                            (const void *)(material.indexOffset * sizeof(unsigned int)));
@@ -210,15 +404,11 @@ void renderColor(ShaderProgram &shader, bool renderNormal) {
     // Render ground.
     auto &model = sScene.ground.model;
     shaderUniform(shader, "uModel", Matrix4D::identity());
+    shaderUniform(shader, "uIsGround", true);
 
     glBindVertexArray(model.mesh.vao);
     for (auto &material : model.material) {
-        if (!renderNormal) {
-            // Set material properties.
-            shaderUniform(shader, "uMaterial.diffuse", material.diffuse);
-        } else {
-            shaderUniform(shader, "uIsGround", true);
-        }
+        setMaterialUniforms(shader, material, mode);
         glDrawElements(GL_TRIANGLES, material.indexCount, GL_UNSIGNED_INT,
                        (const void *)(material.indexOffset * sizeof(unsigned int)));
     }
@@ -230,18 +420,22 @@ void renderColor(ShaderProgram &shader, bool renderNormal) {
 
 // Function to draw all objects in the scene.
 void sceneDraw() {
-    // Clear the background, its a light blue.
-    glClearColor(135.0 / 255, 206.0 / 255, 235.0 / 255, 1.0);
+    // Clear the background: light blue during day, deep night blue at night.
+    if (sScene.isNight) {
+        glClearColor(0.05f, 0.06f, 0.12f, 1.0f);
+    } else {
+        glClearColor(135.0 / 255, 206.0 / 255, 235.0 / 255, 1.0);
+    }
     glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
 
     // Render scene
-    {
-        if (sScene.renderMode == eRenderMode::COLOR) {
-            renderColor(sScene.shaderColor, false);
-        } else if (sScene.renderMode == eRenderMode::NORMAL) {
-            renderColor(sScene.shaderNormal, true);
-        }
+    ShaderProgram *shader = &sScene.shaderColor;
+    if (sScene.renderMode == eRenderMode::NORMAL) {
+        shader = &sScene.shaderNormal;
+    } else if (sScene.renderMode == eRenderMode::BLINN_PHONG) {
+        shader = &sScene.shaderBlinnPhong;
     }
+    renderScene(*shader, sScene.renderMode);
 
     // Cleanup OpenGL state.
     glBindVertexArray(0);
@@ -294,6 +488,7 @@ int main(int argc, char **argv) {
     // Cleanup — delete OpenGL shader and buffers.
     shaderDelete(sScene.shaderColor);
     shaderDelete(sScene.shaderNormal);
+    shaderDelete(sScene.shaderBlinnPhong);
     ornithopterDelete(sScene.ornithopter);
     groundDelete(sScene.ground);
 

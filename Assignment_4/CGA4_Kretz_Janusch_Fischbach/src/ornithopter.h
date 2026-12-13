@@ -2,7 +2,6 @@
 
 #include "ground.h"
 #include "mygl/base.h"
-#include "mygl/mesh.h"
 #include "mygl/model.h"
 
 #include <unordered_map>

@@ -10,6 +10,8 @@
 #include "mygl/shader.h"
 #include "ornithopter.h"
 
+#define NUM_SPHERES 30
+
 // Information for the location of the spot lights of the ornithopter (Task 4, 5, 6):
 // two front lights at:
 // position = {0.46, 0.56, 2.95}
@@ -59,9 +61,9 @@ struct {
     ShaderProgram shaderBlinnPhong;
 
     // Worm
-    float wormTime;
-    float wormRadius;
-    Vector3D wormCenter;
+    float wormTime[NUM_SPHERES];
+    float wormRadius[NUM_SPHERES];
+    Vector3D wormCenter[NUM_SPHERES];
 
     // Lighting
     DirLight sunLight, moonLight;
@@ -211,9 +213,11 @@ void sceneInit(float width, float height) {
     sScene.shaderBlinnPhong = shaderLoad("shader/default.vert", "shader/blinn_phong.frag");
 
     // Init sandworm.
-    sScene.wormTime = 0.0f;
-    sScene.wormRadius = 4.0f;
-    sScene.wormCenter = {0.0f, -1.5f, 0.0f};
+    for(int i = 0; i < NUM_SPHERES; i++) {
+        sScene.wormTime[i] = 0.1f * i;
+        sScene.wormRadius[i] = 4.0f;
+        sScene.wormCenter[i] = {0.0f, -1.5f, 0.0f};
+    }
 
     // Init lighting.
     sScene.sunLight = {
@@ -295,12 +299,13 @@ void sceneUpdate(float dt) {
     const float baseDepth = -1.5f;
     const float diveAmplitude = 1.0f; // worm dips below / breaks through the sand
 
-    sScene.wormTime += dt;
-    float angle = angularSpeed * sScene.wormTime;
-    float r = baseRadius + bulge1 * std::sin(3.0f * angle) + bulge2 * std::cos(2.0f * angle + 1.0f);
-    float depth = baseDepth + diveAmplitude * std::sin(3.0f * angle);
-
-    sScene.wormCenter = {r * std::cos(angle), depth, r * std::sin(angle)};
+    for(int i = 0; i < NUM_SPHERES; i++) {
+        sScene.wormTime[i] += dt;
+        float angle = angularSpeed * sScene.wormTime[i];
+        float r = baseRadius + bulge1 * std::sin(3.0f * angle) + bulge2 * std::cos(2.0f * angle + 1.0f);
+        float depth = baseDepth + diveAmplitude * std::sin(3.0f * angle);
+        sScene.wormCenter[i] = {r * std::cos(angle), depth, r * std::sin(angle)};
+    }
 
     // point light positions
     for (auto &light : sScene.pointLights) {
@@ -343,8 +348,15 @@ void renderScene(ShaderProgram &shader, eRenderMode mode) {
     shaderUniform(shader, "uProj", proj);
     shaderUniform(shader, "uView", view);
     // Sandworm sphere
-    shaderUniform(shader, "uSphereCenter", sScene.wormCenter);
-    shaderUniform(shader, "uSphereRadius", sScene.wormRadius);
+    for(int i = 0; i < NUM_SPHERES; i++) {
+        const auto sphereCenter = sScene.wormCenter[i];
+        std::string baseCenter = "uSphereCenter[" + std::to_string(i) + "]";
+        shaderUniform(shader, baseCenter, sphereCenter);
+
+        const auto sphereRadius = sScene.wormRadius[i];
+        std::string baseRadius = "uSphereRadius[" + std::to_string(i) + "]";
+        shaderUniform(shader, baseRadius, sphereRadius);
+    }
 
     if (mode != eRenderMode::COLOR) {
         shaderUniform(shader, "uViewPos", sScene.camera.position);

@@ -167,6 +167,305 @@ It tilts towards $+x$ and $+z$, i.e. away from the sphere's center, as expected.
 
 #pagebreak()
 
+= Task 2 (Alternative): Sandworm from Gaussian Bumps
+
+== Idea
+
+The single sphere gives a round bump with a sharp crease where it meets the sand: the sphere
+leaves the ground at a steep angle, so slope and normal jump. Instead we build the worm from
+$N$ soft *Gaussian bumps* placed along the path, head to tail, and *add* their heights to the
+ground:
+$ y_"new" = y_"ground" + b(p), quad b(p) = sum_(i=0)^(N-1) g_i (p) $
+Neighbouring bumps overlap and blend into one smooth body. A Gaussian is smooth everywhere,
+so there is no edge and no crease, and the triangles of the grid stop showing.
+
+Work split (as suggested in the assignment): the CPU moves the $N$ bump centers every frame and
+uploads them as uniforms; the vertex shader computes the displacement and the normal per vertex.
+
+== One Gaussian bump
+
+For a center $c = (c_x, c_z)$, amplitude $A$ and width $sigma$:
+$ g(p) = A exp(-norm(p - c)^2 / sigma^2), quad norm(p - c)^2 = (x - c_x)^2 + (z - c_z)^2 $
+
+#table(
+  columns: 3,
+  stroke: 0.5pt,
+  inset: 6pt,
+  [*Distance* $norm(p - c)$], [$g(p) slash A$], [*Meaning*],
+  [$0$], [$1$], [top of the bump, height $A$],
+  [$sigma$], [$e^(-1) approx 0.37$], [$sigma$ sets the width],
+  [$2 sigma$], [$e^(-4) approx 0.018$], [almost flat],
+  [$3 sigma$], [$e^(-9) approx 0.0001$], [negligible -> can be skipped],
+)
+
+So in the shader, bumps with $"dist"^2 > 9 sigma^2$ can be skipped. As for the sphere,
+comparing squared distances avoids a `sqrt`.
+
+== Gradient of one bump (chain rule)
+
+We need the slope of $g$ in $x$ and in $z$: how much does the height change for a tiny step in
+$x$ while $z$ stays fixed (and vice versa)?
+
+=== Step 1: peel the function into layers
+
+$g$ is a function of a function of a function:
+$
+  underbrace(q = (x - c_x)^2 + (z - c_z)^2, "squared distance")
+  quad -> quad
+  underbrace(u = -q / sigma^2, "scaled, negated")
+  quad -> quad
+  underbrace(g = A e^u, "bump height")
+$
+
+=== Step 2: differentiate every layer on its own
+
+- Outer: $(d g) / (d u) = A e^u$, since $e^u$ is its own derivative.
+- Middle: $(d u) / (d q) = -1 / sigma^2$, since $sigma$ is a constant.
+- Inner: $(partial q) / (partial x) = 2 (x - c_x) dot 1 + 0 = 2 (x - c_x)$. The square gives
+  $2(dots)$ times the inner derivative $1$; the $z$ term does not depend on $x$ and drops out.
+
+=== Step 3: chain rule, multiply the layers
+
+$
+  (partial g) / (partial x)
+  = underbrace(A e^u, (d g) / (d u))
+  dot underbrace((-1 / sigma^2), (d u) / (d q))
+  dot underbrace(2 (x - c_x), (partial q) / (partial x))
+  = -2 / sigma^2 (x - c_x) dot underbrace(A e^u, = g(p))
+$
+
+=== Step 4: recognise $g$ again
+
+The last factor $A e^u$ is the bump height itself, so
+$
+  (partial g) / (partial x) = -2 / sigma^2 (x - c_x) g(p), quad
+  (partial g) / (partial z) = -2 / sigma^2 (z - c_z) g(p)
+$
+($z$ works identically with the roles of $x$ and $z$ swapped.) As one vector:
+$ nabla g = vec((partial g) / (partial x), (partial g) / (partial z)) = -2 / sigma^2 (p - c) g(p) $
+
+*Consequence for the code:* compute `g = A * exp(-q / sigma2)` once and reuse it for the
+slope. One `exp` per bump gives both height and gradient.
+
+=== Sanity checks
+
+- *Direction:* $(p - c)$ points from the center outwards; with the minus sign, $nabla g$ points
+  _towards_ the center, i.e. uphill. A gradient always points in the direction of steepest
+  ascent. #sym.checkmark
+- *Top* ($p = c$): $p - c = 0$, so the slope is $0$; the peak is flat. #sym.checkmark
+- *Far away:* $g -> 0$ faster than $norm(p - c)$ grows, so the slope goes to $0$. #sym.checkmark
+- *Steepest point:* with $d = norm(p - c)$ the slope magnitude is
+  $f(d) = 2 A / sigma^2 dot d e^(-d^2 slash sigma^2)$. Setting the derivative to zero:
+  $
+    f'(d) = 2 A / sigma^2 e^(-d^2 slash sigma^2) (1 - (2 d^2) / sigma^2) = 0
+    quad => quad d = sigma / sqrt(2)
+  $
+  The flank is steepest at $d = sigma slash sqrt(2)$, with slope
+  $f(sigma slash sqrt(2)) = sqrt(2) e^(-1 slash 2) A / sigma approx 0.86 A / sigma$.
+  So the ratio $A slash sigma$ controls how steep the worm looks.
+
+=== Sum over all bumps
+
+Differentiation is linear: the derivative of a sum is the sum of the derivatives. Hence
+$
+  b = sum_i g_i quad => quad
+  nabla b = (b_x, b_z) = sum_i nabla g_i = sum_i -2 / sigma_i^2 (p - c_i) g_i (p)
+$
+This is why the shader can accumulate `b += g` and `gradB += ...` in the same loop.
+
+== Normal of the displaced ground
+
+=== Tangents and cross product
+
+The new surface is $y = H(x, z) + b(x, z)$ (dunes plus worm). Its slopes are the sums of the
+slopes (linearity again):
+$ (partial y) / (partial x) = H_x + b_x, quad (partial y) / (partial z) = H_z + b_z $
+Exactly as in Task 1, the two tangents are
+$ t_x = vec(1, H_x + b_x, 0), quad t_z = vec(0, H_z + b_z, 1) $
+and the negated cross product gives the (unnormalized) normal
+$ n = -(t_x times t_z) = vec(-(H_x + b_x), 1, -(H_z + b_z)) $
+It is the Task 1 formula with $H_x$ replaced by $H_x + b_x$.
+
+=== Why not simply add the normals?
+
+Slopes add, normals do not. In 2D: dunes with slope $1$ plus a worm flank with slope $1$ give
+slope $2$, i.e. $n prop (-2, 1)$, normalized $(-0.894, 0.447)$. Both single surfaces have the
+normal $(-0.707, 0.707)$; averaging (or adding and normalizing) them gives $(-0.707, 0.707)$
+again, which belongs to slope $1$, far too flat. So we have to go through the slopes.
+
+=== Recovering $H_x, H_z$ from the wave normal
+
+The vertex shader has no $H_x, H_z$. It only gets the _finished, normalized_ wave normal
+`aNormal` from Task 1:
+$ n_"ground" = 1 / L vec(-H_x, 1, -H_z), quad L = sqrt(H_x^2 + 1 + H_z^2) $
+Divide the $x$ and $z$ components by the $y$ component; the unknown length $L$ cancels:
+$
+  n_x / n_y = (-H_x slash L) / (1 slash L) = -H_x
+  quad => quad H_x = -n_x / n_y, quad H_z = -n_z / n_y
+$
+This is safe: $n_y = 1 slash L > 0$ always, because the unnormalized $y$ component is exactly
+$1$ for any height field. There is no need to evaluate the waves again in the shader: the slope
+information is already stored in the normal and we only unpack it.
+
+Vertices with $b = 0$ (far from the worm) keep `aNormal` unchanged.
+
+== Placing the bumps along the path (CPU)
+
+We use a closed curve with an angle-dependent radius instead of a circle:
+$ r(theta) = R + a_1 sin(3 theta) + a_2 cos(2 theta + phi) $
+- Integer frequencies -> $r(theta)$ repeats every $2 pi$, the path closes smoothly.
+- $a_1 + a_2 < R$ -> $r(theta) > 0$, every ray from the origin hits the curve once, so it never
+  crosses itself.
+
+The head moves with angular speed $omega$; the body covers a fixed angle $Theta$ behind it:
+$
+  theta_i = omega t - i Delta theta, quad Delta theta = Theta / (N - 1), quad
+  c_i = r(theta_i) vec(cos theta_i, sin theta_i)
+$
+Fixing $Theta$ (not $Delta theta$) keeps the worm length constant when $N$ changes; more bumps
+only make it denser. Body length $approx Theta dot r approx 0.9 dot 20 = 18$.
+
+== Taper and diving
+
+With $s = i slash (N - 1)$ ($0$ = head, $1$ = tail), interpolate linearly:
+$ h_i = h_"head" + (h_"tail" - h_"head") s, quad sigma_i = sigma_"head" + (sigma_"tail" - sigma_"head") s $
+Diving: each bump uses its _own_ angle, so the up and down motion travels along the body
+(the head surfaces first, the tail follows):
+$ h_i <- h_i dot (0.3 + 0.7 dot (1/2 + 1/2 sin(3 theta_i))) $
+The factor stays in $[0.3, 1]$, so the worm never disappears completely.
+
+== Overlap: choosing the amplitude
+
+=== The problem
+
+The bumps are $Delta approx 0.6$ apart but $sigma approx 2.5$ wide, so at every point on the
+body several bumps overlap and their heights *add up*. If every bump had height $h$, the worm
+would be several times too tall. We need the amplitude $A$ per bump that gives a total height
+of $h$.
+
+=== Step 1: set up the sum
+
+Look at a point on the body's center line and assume the body is locally straight with constant
+$A, sigma$. The bumps sit at distances $0, plus.minus Delta, plus.minus 2 Delta, dots$ from it:
+$ b = sum_(k = -infinity)^infinity A e^(-(k Delta)^2 slash sigma^2) $
+
+=== Step 2: approximate the sum by an integral
+
+Multiply every term by $Delta$: each term becomes the area of a thin rectangle of width $Delta$
+under the curve $f(x) = A e^(-x^2 slash sigma^2)$. Their total is a Riemann sum, which is
+approximately the area under the curve:
+$
+  sum_k f(k Delta) dot Delta approx integral_(-infinity)^infinity f(x) dif x
+  quad => quad
+  sum_k f(k Delta) approx 1 / Delta integral_(-infinity)^infinity f(x) dif x
+$
+This is accurate if the rectangles are narrow compared to the width of the curve, i.e.
+$Delta lt.tilde sigma$ (made precise below).
+
+=== Step 3: the Gaussian integral
+
+Known result: $integral_(-infinity)^infinity e^(-x^2) dif x = sqrt(pi)$.
+
+#block(inset: (left: 1em))[
+  _Why $sqrt(pi)$?_ Call the integral $I$ and square it. Two copies with different variables form
+  a 2D integral, which is easy in polar coordinates ($x^2 + y^2 = r^2$, $dif x dif y = r dif r dif phi$):
+  $
+    I^2 = integral integral e^(-(x^2 + y^2)) dif x dif y
+    = integral_0^(2 pi) integral_0^infinity e^(-r^2) r dif r dif phi
+    = 2 pi dot [-1/2 e^(-r^2)]_0^infinity = 2 pi dot 1/2 = pi
+  $
+  The extra factor $r$ makes the inner integral solvable by substitution.
+]
+
+Our Gaussian has width $sigma$. Substitute $x = sigma u$, $dif x = sigma dif u$:
+$
+  integral_(-infinity)^infinity e^(-x^2 slash sigma^2) dif x
+  = integral_(-infinity)^infinity e^(-u^2) sigma dif u = sigma sqrt(pi)
+$
+*Intuition:* a twice as wide bump has twice the area.
+
+=== Step 4: solve for $A$
+
+Putting steps 1 to 3 together:
+$ b approx 1 / Delta dot A sigma sqrt(pi) = (A sigma sqrt(pi)) / Delta $
+We want $b = h$, so
+$ A = h Delta / (sigma sqrt(pi)) $
+The factor $sigma sqrt(pi) slash Delta$ is the "effective number of overlapping bumps".
+In the code each bump uses its own values: $A_i = h_i Delta_i slash (sigma_i sqrt(pi))$, with
+$Delta_i = norm(c_i - c_(i-1))$ the actual distance to the previous bump (for $i = 0$:
+$Delta_0 approx r(theta_0) Delta theta$, the arc length of one angle step). Using the measured
+$Delta_i$ instead of a constant compensates for the path being faster where $r(theta)$ is large.
+
+=== Cross-section of the body
+
+At a sideways distance $d$ from the center line, every term gets the same extra factor
+$e^(-d^2 slash sigma^2)$ (the squared distance splits into "along" and "across" parts):
+$ b(d) = sum_k A e^(-((k Delta)^2 + d^2) slash sigma^2) = e^(-d^2 slash sigma^2) dot b(0) approx h e^(-d^2 slash sigma^2) $
+So the worm's cross-section is itself a Gaussian with height $h$ and width $sigma$:
+$sigma$ directly is the body's thickness parameter.
+
+=== How accurate? (smoothness condition)
+
+The sum is not exactly constant along the body: between two bumps it is slightly lower than on
+top of one, which shows up as "beads". The Poisson summation formula gives the exact size of
+this ripple relative to $h$:
+$ "ripple" approx 2 e^(-pi^2 sigma^2 slash Delta^2) $
+
+#table(
+  columns: 3,
+  stroke: 0.5pt,
+  inset: 6pt,
+  [$sigma slash Delta$], [*Ripple*], [*Look*],
+  [$0.5$], [$2 e^(-2.47) approx 17 %$], [clearly visible beads],
+  [$1$], [$2 e^(-9.87) approx 0.01 %$], [smooth],
+  [$4$], [$approx 0$], [smooth],
+)
+
+So $Delta lt.tilde sigma$ is enough. With $N = 30$, $Theta = 0.9$, $r approx 20$:
+$Delta approx 0.62$ and $sigma in [1.2, 2.5]$, i.e. $sigma slash Delta >= 2$. #sym.checkmark
+
+*Ends of the worm:* at the head and tail only half of the row exists, so the height drops to
+about $h slash 2$ at the last center and fades out over roughly $sigma$. The body gets rounded
+ends for free.
+
+== Data passed to the shader
+
+Per bump one `vec3` and one `float`:
+- `uWormPoint[i] = (c_x, A_i, c_z)`: the unused $y$ slot carries the amplitude.
+- `uWormWidth[i] = sigma_i`.
+$N$ must be the same constant in C++ and GLSL. $N = 30$ needs $30 dot (4 + 4) = 240$ uniform
+components (arrays are padded to `vec4`), well below the guaranteed minimum of $1024$.
+
+== Worked example
+
+*Single bump:* $c = (0, 0)$, $A = 1$, $sigma = 2$; flat ground ($H_x = H_z = 0$), vertex at
+$p = (1, 1)$:
+$ q = 1^2 + 1^2 = 2 < 9 dot 4 = 36 #sym.checkmark, quad g = e^(-2 slash 4) = e^(-0.5) approx 0.607 $
+$ nabla g = -2 / 4 dot vec(1, 1) dot 0.607 approx vec(-0.303, -0.303) $
+$ n = "normalize" vec(0.303, 1, 0.303) = 1 / 1.088 vec(0.303, 1, 0.303) approx vec(0.279, 0.919, 0.279) $
+The vertex is lifted by $0.607$ and its normal tilts towards $+x$, $+z$, away from the center
+(downhill), as expected.
+
+*Amplitude:* head with $h = 2.5$, $sigma = 2.5$, $Delta = 0.62$:
+$ A = 2.5 dot 0.62 / (2.5 dot 1.772) approx 0.35 $
+About $sigma sqrt(pi) slash Delta approx 7$ bumps overlap, and $7 dot 0.35 approx 2.5$. #sym.checkmark
+
+== Summary
+
+*CPU, every frame (`sceneUpdate`):*
++ $theta_i = omega t - i Delta theta$, center $c_i = r(theta_i) (cos theta_i, sin theta_i)$.
++ Taper and dive: $h_i$, $sigma_i$.
++ Amplitude $A_i = h_i Delta_i slash (sigma_i sqrt(pi))$.
++ Upload $(c_x, A_i, c_z)$ and $sigma_i$ as uniform arrays.
+
+*Vertex shader, per ground vertex:*
++ For each bump: $q = norm(p - c_i)^2$; skip if $q > 9 sigma_i^2$.
++ $g = A_i e^(-q slash sigma_i^2)$; $b += g$; $nabla b += -2 slash sigma_i^2 (p - c_i) g$.
++ If $b > 0$: $y += b$, $H_x = -n_x slash n_y$, $H_z = -n_z slash n_y$,
+  $n = "normalize"(-(H_x + b_x), 1, -(H_z + b_z))$.
+
+#pagebreak()
+
 = Task 3: Blinn-Phong Illumination (Directional Light)
 
 == Idea

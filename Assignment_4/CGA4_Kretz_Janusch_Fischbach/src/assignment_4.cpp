@@ -10,7 +10,8 @@
 #include "mygl/shader.h"
 #include "ornithopter.h"
 
-#define NUM_SPHERES 30
+// Number of Gaussian bumps forming the sandworm (must match default.vert).
+#define WORM_POINTS 30
 
 // Information for the location of the spot lights of the ornithopter (Task 4, 5, 6):
 // two front lights at:
@@ -60,10 +61,10 @@ struct {
     ShaderProgram shaderNormal;
     ShaderProgram shaderBlinnPhong;
 
-    // Worm
-    float wormTime[NUM_SPHERES];
-    float wormRadius[NUM_SPHERES];
-    Vector3D wormCenter[NUM_SPHERES];
+    // Worm: Gaussian bumps from head (0) to tail (WORM_POINTS - 1)
+    float wormTime;
+    Vector3D wormPoint[WORM_POINTS]; // x, z = position on the path, y = bump amplitude A
+    float wormWidth[WORM_POINTS];    // Gaussian width sigma
 
     // Lighting
     DirLight sunLight, moonLight;
@@ -213,11 +214,8 @@ void sceneInit(float width, float height) {
     sScene.shaderBlinnPhong = shaderLoad("shader/default.vert", "shader/blinn_phong.frag");
 
     // Init sandworm.
-    for(int i = 0; i < NUM_SPHERES; i++) {
-        sScene.wormTime[i] = 0.1f * i;
-        sScene.wormRadius[i] = 4.0f;
-        sScene.wormCenter[i] = {0.0f, -1.5f, 0.0f};
-    }
+    // Bump positions are filled in on the first sceneUpdate.
+    sScene.wormTime = 0.0f;
 
     // Init lighting.
     sScene.sunLight = {
@@ -291,20 +289,40 @@ void sceneUpdate(float dt) {
         sScene.camera.lookAt = sScene.ornithopter.position + Vector3D{0.0f, 1.0f, 0.0f};
     }
 
-    // Sandworm movement:
+    // Sandworm: WORM_POINTS Gaussian bumps along the closed path
+    // r(theta) = R + a1 sin(3 theta) + a2 cos(2 theta + phi), head first.
     const float baseRadius = 20.0f;  // R
     const float bulge1 = 7.0f;       // a1, 3 bulges
     const float bulge2 = 4.0f;       // a2, 2 bulges -> makes it irregular
     const float angularSpeed = 0.3f; // omega
-    const float baseDepth = -1.5f;
-    const float diveAmplitude = 1.0f; // worm dips below / breaks through the sand
+    const float bodyAngle = 0.9f;    // worm length as angle on the path (~18 units)
+    const float headHeight = 2.5f, tailHeight = 0.8f; // visible height of the body
+    const float headWidth = 2.5f, tailWidth = 1.2f;   // Gaussian sigma
 
-    for(int i = 0; i < NUM_SPHERES; i++) {
-        sScene.wormTime[i] += dt;
-        float angle = angularSpeed * sScene.wormTime[i];
-        float r = baseRadius + bulge1 * std::sin(3.0f * angle) + bulge2 * std::cos(2.0f * angle + 1.0f);
-        float depth = baseDepth + diveAmplitude * std::sin(3.0f * angle);
-        sScene.wormCenter[i] = {r * std::cos(angle), depth, r * std::sin(angle)};
+    sScene.wormTime += dt;
+    float headAngle = angularSpeed * sScene.wormTime;
+    float spacing = bodyAngle / (WORM_POINTS - 1);
+
+    Vector3D prev;
+    for (int i = 0; i < WORM_POINTS; i++) {
+        float theta = headAngle - spacing * i; // trailing points lag behind the head
+        float s = i / float(WORM_POINTS - 1);  // 0 = head, 1 = tail
+        float r = baseRadius + bulge1 * std::sin(3.0f * theta) + bulge2 * std::cos(2.0f * theta + 1.0f);
+        Vector3D pos = {r * std::cos(theta), 0.0f, r * std::sin(theta)};
+
+        // diving: 0 = mostly submerged, 1 = fully out; travels along the body as a wave
+        float dive = 0.5f + 0.5f * std::sin(3.0f * theta);
+        float height = (headHeight + (tailHeight - headHeight) * s) * (0.3f + 0.7f * dive);
+        float sigma = headWidth + (tailWidth - headWidth) * s;
+
+        // Neighbouring bumps overlap and add up. A row of Gaussians with distance `step`
+        // sums to about A * sigma * sqrt(pi) / step, so scale A to get the wanted height.
+        float step = (i == 0) ? r * spacing : length(pos - prev);
+        float amplitude = height * step / (sigma * std::sqrt(float(M_PI)));
+        prev = pos;
+
+        sScene.wormPoint[i] = {pos.x, amplitude, pos.z};
+        sScene.wormWidth[i] = sigma;
     }
 
     // point light positions
@@ -347,15 +365,11 @@ void renderScene(ShaderProgram &shader, eRenderMode mode) {
     glUseProgram(shader.id);
     shaderUniform(shader, "uProj", proj);
     shaderUniform(shader, "uView", view);
-    // Sandworm sphere
-    for(int i = 0; i < NUM_SPHERES; i++) {
-        const auto sphereCenter = sScene.wormCenter[i];
-        std::string baseCenter = "uSphereCenter[" + std::to_string(i) + "]";
-        shaderUniform(shader, baseCenter, sphereCenter);
-
-        const auto sphereRadius = sScene.wormRadius[i];
-        std::string baseRadius = "uSphereRadius[" + std::to_string(i) + "]";
-        shaderUniform(shader, baseRadius, sphereRadius);
+    // Sandworm bumps
+    for (int i = 0; i < WORM_POINTS; i++) {
+        std::string idx = "[" + std::to_string(i) + "]";
+        shaderUniform(shader, "uWormPoint" + idx, sScene.wormPoint[i]);
+        shaderUniform(shader, "uWormWidth" + idx, sScene.wormWidth[i]);
     }
 
     if (mode != eRenderMode::COLOR) {

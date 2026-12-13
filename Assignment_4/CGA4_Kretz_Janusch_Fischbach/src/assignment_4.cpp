@@ -1,4 +1,5 @@
 #include <cstdlib>
+#include <iostream>
 
 #include "ground.h"
 #include "math/vector3d.h"
@@ -214,14 +215,20 @@ void sceneUpdate(float dt) {
         sScene.camera.lookAt = sScene.ornithopter.position + Vector3D{0.0f, 1.0f, 0.0f};
     }
 
-    // Sandworm movement
-    const float pathRadius = 15.0f;
-    const float angularSpeed = 0.3f;
-    const float depth = -1.5f;
+    // Sandworm movement:
+    const float baseRadius = 20.0f;  // R
+    const float bulge1 = 7.0f;       // a1, 3 bulges
+    const float bulge2 = 4.0f;       // a2, 2 bulges -> makes it irregular
+    const float angularSpeed = 0.3f; // omega
+    const float baseDepth = -1.5f;
+    const float diveAmplitude = 1.0f; // worm dips below / breaks through the sand
 
     sScene.wormTime += dt;
     float angle = angularSpeed * sScene.wormTime;
-    sScene.wormCenter = {pathRadius * std::cos(angle), depth, pathRadius * std::sin(angle)};
+    float r = baseRadius + bulge1 * std::sin(3.0f * angle) + bulge2 * std::cos(2.0f * angle + 1.0f);
+    float depth = baseDepth + diveAmplitude * std::sin(3.0f * angle);
+
+    sScene.wormCenter = {r * std::cos(angle), depth, r * std::sin(angle)};
 }
 
 // Uploads the material properties needed by the given render mode.

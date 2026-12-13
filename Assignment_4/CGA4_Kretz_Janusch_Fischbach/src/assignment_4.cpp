@@ -1,4 +1,6 @@
+#include <cmath>
 #include <cstdlib>
+#include <string>
 
 #include "ground.h"
 #include "math/vector3d.h"
@@ -27,6 +29,14 @@ struct DirLight {
     Vector3D direction, ambient, diffuse, specular;
 };
 
+#define NUM_POINT_LIGHTS 3
+
+struct PointLight {
+    Vector3D localPosition; // position in the ornithopters object space
+    Vector3D position, color;
+    float constant, linear, quadratic;
+};
+
 // Struct holding all necessary state variables for scene.
 struct {
     bool cameraFollowOrnithopter;
@@ -53,6 +63,12 @@ struct {
     // Lighting
     DirLight sunLight, moonLight;
     bool isNight;
+
+    // point lights
+    PointLight pointLights[NUM_POINT_LIGHTS];
+    bool lightsOn;
+    // red light flashing/strobing
+    float strobeTime;
 } sScene;
 
 // Struct holding all state variables for input.
@@ -94,6 +110,11 @@ void callbackKey(GLFWwindow *window, int key, int scancode, int action, int mods
     // Toggle night mode
     if (key == GLFW_KEY_N && action == GLFW_PRESS) {
         sScene.isNight = !sScene.isNight;
+    }
+
+    // Toggle ornithopter lights
+    if (key == GLFW_KEY_L && action == GLFW_PRESS) {
+        sScene.lightsOn = !sScene.lightsOn;
     }
 
     // Input for ornithopter control.
@@ -204,6 +225,40 @@ void sceneInit(float width, float height) {
         {0.50f, 0.50f, 0.65f}, // specular
     };
     sScene.isNight = false;
+    sScene.lightsOn = true;
+
+    // Information for the location of the spot lights of the ornithopter (Task 4, 5, 6):
+    // two front lights at:
+    // position = {0.46, 0.56, 2.95}
+    // position = {-0.46, 0.56, 2.95}
+    // and one red light at the tail:
+    // position = {0.0, 2.29, -7.75}
+
+    // init point lights
+    sScene.pointLights[0] = PointLight{
+        .localPosition = {0.46, 0.56, 2.95},
+        .position = {0},
+        .color = {1.0f, 1.0f, 1.0f},
+        .constant = 1.0f,
+        .linear = 0.5f,
+        .quadratic = 0.03f,
+    };
+    sScene.pointLights[1] = PointLight{
+        .localPosition = {-0.46, 0.56, 2.95},
+        .position = {0},
+        .color = {1.0f, 1.0f, 1.0f},
+        .constant = 1.0f,
+        .linear = 0.5f,
+        .quadratic = 0.03f,
+    };
+    sScene.pointLights[2] = PointLight{
+        .localPosition = {0.0, 2.29, -7.75},
+        .position = {0},
+        .color = {1.0f, 0.0f, 0.0f},
+        .constant = 1.0f,
+        .linear = 0.5f,
+        .quadratic = 0.03f,
+    };
 }
 
 // Function to move and update objects in scene.
@@ -228,6 +283,17 @@ void sceneUpdate(float dt) {
     float depth = baseDepth + diveAmplitude * std::sin(3.0f * angle);
 
     sScene.wormCenter = {r * std::cos(angle), depth, r * std::sin(angle)};
+
+    // point light positions
+    for (auto &light : sScene.pointLights) {
+        Vector4D p = sScene.ornithopter.transformation * Vector4D(light.localPosition, 1.0f);
+        light.position = {p.x, p.y, p.z};
+    }
+    // strobe the red light
+    sScene.strobeTime += dt;
+    bool on =
+        std::fmod(sScene.strobeTime, 1.0f) < 0.1f; // flash the red tail light for 0.1s every second
+    sScene.pointLights[2].color = on ? Vector3D{1.0f, 0.0f, 0.0f} : Vector3D{0.0f, 0.0f, 0.0f};
 }
 
 // Uploads the material properties needed by the given render mode.
@@ -266,6 +332,16 @@ void renderScene(ShaderProgram &shader, eRenderMode mode) {
         shaderUniform(shader, "uDirLight.ambient", light.ambient);
         shaderUniform(shader, "uDirLight.diffuse", light.diffuse);
         shaderUniform(shader, "uDirLight.specular", light.specular);
+        shaderUniform(shader, "uLightsOn", sScene.lightsOn);
+        for (int i = 0; i < NUM_POINT_LIGHTS; i++) {
+            const auto &pointLight = sScene.pointLights[i];
+            std::string base = "uPointLights[" + std::to_string(i) + "]";
+            shaderUniform(shader, base + ".position", pointLight.position);
+            shaderUniform(shader, base + ".color", pointLight.color);
+            shaderUniform(shader, base + ".constant", pointLight.constant);
+            shaderUniform(shader, base + ".linear", pointLight.linear);
+            shaderUniform(shader, base + ".quadratic", pointLight.quadratic);
+        }
     }
 
     // ornithopter must not be displaced by the worm.

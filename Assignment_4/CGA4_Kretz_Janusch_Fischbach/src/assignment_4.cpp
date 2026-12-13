@@ -35,6 +35,9 @@ struct PointLight {
     Vector3D localPosition; // position in the ornithopters object space
     Vector3D position, color;
     float constant, linear, quadratic;
+    // cone shaped light
+    Vector3D localDirection, direction;
+    float angle;
 };
 
 // Struct holding all necessary state variables for scene.
@@ -240,24 +243,34 @@ void sceneInit(float width, float height) {
         .position = {0},
         .color = {1.0f, 1.0f, 1.0f},
         .constant = 1.0f,
-        .linear = 0.5f,
-        .quadratic = 0.03f,
+        .linear = 0.10f,
+        .quadratic = 0.001f,
+        .localDirection = {0.0f, -0.6f, 1.0f},
+        .direction = {0},
+        .angle = 0.3f,
     };
     sScene.pointLights[1] = PointLight{
         .localPosition = {-0.46, 0.56, 2.95},
         .position = {0},
         .color = {1.0f, 1.0f, 1.0f},
         .constant = 1.0f,
-        .linear = 0.5f,
-        .quadratic = 0.03f,
+        .linear = 0.10f,
+        .quadratic = 0.001f,
+        .localDirection = {0.0f, -0.6f, 1.0f},
+        .direction = {0},
+        .angle = 0.3f,
     };
     sScene.pointLights[2] = PointLight{
         .localPosition = {0.0, 2.29, -7.75},
         .position = {0},
         .color = {1.0f, 0.0f, 0.0f},
         .constant = 1.0f,
-        .linear = 0.5f,
-        .quadratic = 0.03f,
+        .linear = 0.09f,
+        .quadratic = 0.032f,
+        .localDirection = {0.0f, 1.0f, 0.0f},
+        .direction = {0},
+        .angle = M_PI, // we decided that the tail light should be not bound by
+                       // a cone
     };
 }
 
@@ -287,7 +300,9 @@ void sceneUpdate(float dt) {
     // point light positions
     for (auto &light : sScene.pointLights) {
         Vector4D p = sScene.ornithopter.transformation * Vector4D(light.localPosition, 1.0f);
+        Vector4D d = sScene.ornithopter.rotation * Vector4D(light.localDirection, 1.0f);
         light.position = {p.x, p.y, p.z};
+        light.direction = {d.x, d.y, d.z};
     }
     // strobe the red light
     sScene.strobeTime += dt;
@@ -341,6 +356,8 @@ void renderScene(ShaderProgram &shader, eRenderMode mode) {
             shaderUniform(shader, base + ".constant", pointLight.constant);
             shaderUniform(shader, base + ".linear", pointLight.linear);
             shaderUniform(shader, base + ".quadratic", pointLight.quadratic);
+            shaderUniform(shader, base + ".direction", pointLight.direction);
+            shaderUniform(shader, base + ".angle", pointLight.angle);
         }
     }
 

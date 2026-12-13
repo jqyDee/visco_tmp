@@ -17,6 +17,8 @@ struct DirLight {
 
 struct PointLight {
     vec3 position, color;
+    vec3 direction; // direction of the light cone
+    float angle;
     float constant, linear, quadratic;
 };
 
@@ -32,8 +34,19 @@ uniform vec3 uViewPos;
 uniform bool uLightsOn;
 uniform PointLight uPointLights[NUM_POINT_LIGHTS];
 
+float angleBetween(vec3 a, vec3 b) {
+    float d = dot(normalize(a), normalize(b));
+    return acos(clamp(d, -1.0, 1.0));
+}
+
 vec3 calcPointLight(PointLight light, vec3 n, vec3 v, vec3 fragPos) {
     vec3 dirToLight = light.position - fragPos;
+
+    float angleBetweenLightDirAndDirToLight = angleBetween(light.direction, -dirToLight);
+    if (abs(angleBetweenLightDirAndDirToLight) > light.angle) {
+        return vec3(0.0f);
+    }
+
     float dist = length(dirToLight);
     vec3 l = dirToLight / dist; // we think this is faster than normalizing dirToLight again
     vec3 h = normalize(l + v);

@@ -29,7 +29,7 @@ vec3 calcDirLight(DirLight light, vec3 n, vec3 v) {
     vec3 h = normalize(l + v);
 
     float diffuse_cam_to_light = max(dot(n, l), 0.0);
-    float specular_from_cam_and_shininess = diff > 0.0 ? pow(max(dot(n, h), 0.0), uMaterial.shininess) : 0.0;
+    float specular_from_cam_and_shininess = diffuse_cam_to_light > 0.0 ? pow(max(dot(n, h), 0.0), uMaterial.shininess) : 0.0;
 
     vec3 ambient = light.ambient * uMaterial.diffuse;
     vec3 diffuse = light.diffuse * uMaterial.diffuse * diffuse_cam_to_light;

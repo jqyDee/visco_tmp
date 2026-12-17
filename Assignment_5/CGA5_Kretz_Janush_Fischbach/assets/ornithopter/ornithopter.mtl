@@ -1,0 +1,128 @@
+# Ornithopter materials for the Blinn-Phong illumination model.
+# Converted from a PBR texture set:
+#   map_Kd   albedo (base color)
+#   map_Ka   ambient occlusion
+#   map_Ks   specular color
+#   map_Ns   shininess / 1000
+#   map_Bump tangent space normal map
+#   map_Ke   emission (glowing paintings, only at night)
+
+newmtl Body
+Ns 1.957645
+Ka 1.000000 1.000000 1.000000
+Kd 0.315875 0.301341 0.279045
+Ks 0.072160 0.070021 0.066320
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+map_Kd textures/Body_Albedo.jpg
+map_Ka textures/Body_AO.png
+map_Ks textures/Body_Specular_Color.jpg
+map_Ns textures/Body_Glossy.png
+map_Bump textures/Body_Normals.png
+map_Ke textures/Body_Emission.png
+
+newmtl Details
+Ns 73.134918
+Ka 1.000000 1.000000 1.000000
+Kd 0.372097 0.372097 0.372097
+Ks 0.361763 0.361763 0.361763
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+map_Kd textures/Details_Albedo.jpg
+map_Ka textures/Details_AO.png
+map_Ks textures/Details_Specular_Color.jpg
+map_Ns textures/Details_Glossy.png
+
+newmtl Details2
+Ns 30.000000
+Ka 1.000000 1.000000 1.000000
+Kd 0.335683 0.335353 0.334959
+Ks 0.279150 0.279005 0.278837
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+map_Kd textures/Details2_Albedo.jpg
+map_Ka textures/Details2_AO.png
+map_Ks textures/Details2_Specular_Color.jpg
+map_Ns textures/Details2_Glossy.png
+map_Bump textures/Details2_Normals.png
+
+newmtl Legs
+Ns 73.134918
+Ka 1.000000 1.000000 1.000000
+Kd 0.380053 0.380053 0.380053
+Ks 0.370146 0.370146 0.370146
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+map_Kd textures/Legs_Albedo.jpg
+map_Ka textures/Legs_AO.png
+map_Ks textures/Legs_Specular_Color.jpg
+map_Ns textures/Legs_Glossy.png
+map_Bump textures/Legs_Normals.png
+
+newmtl Ramp
+Ns 82.565013
+Ka 1.000000 1.000000 1.000000
+Kd 0.372645 0.372645 0.372645
+Ks 0.377961 0.377961 0.377961
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+map_Kd textures/Ramp_Albedo.jpg
+map_Ka textures/Ramp_AO.png
+map_Ks textures/Ramp_Specular_Color.jpg
+map_Ns textures/Ramp_Glossy.png
+map_Bump textures/Ramp_Normals.png
+
+newmtl Wings
+Ns 76.125000
+Ka 1.000000 1.000000 1.000000
+Kd 0.386366 0.386366 0.386366
+Ks 0.376659 0.376659 0.376659
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+map_Kd textures/Wings_Albedo.jpg
+map_Ka textures/Wings_AO.png
+map_Ks textures/Wings_Specular_Color.jpg
+map_Ns textures/Wings_Glossy.png
+map_Bump textures/Wings_Normals.png
+
+newmtl Glass
+Ns 250.000000
+Ka 1.000000 1.000000 1.000000
+Kd 0.050000 0.060000 0.060000
+Ks 0.800000 0.800000 0.800000
+Ke 0.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
+
+newmtl Headlights
+Ns 250.000000
+Ka 1.000000 1.000000 1.000000
+Kd 0.888000 0.791000 0.578000
+Ks 0.500000 0.500000 0.500000
+Ke 1.000000 1.000000 1.000000
+Ni 1.500000
+d 1.000000
+illum 2
+
+newmtl Strobe
+Ns 250.000000
+Ka 1.000000 1.000000 1.000000
+Kd 0.300000 0.000000 0.000000
+Ks 0.500000 0.500000 0.500000
+Ke 1.000000 0.000000 0.000000
+Ni 1.500000
+d 1.000000
+illum 2
